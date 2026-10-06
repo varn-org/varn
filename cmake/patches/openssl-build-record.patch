@@ -1,0 +1,33 @@
+--- a/crypto/build.info
++++ b/crypto/build.info
+@@ -115,7 +115,7 @@
+ 
+ DEPEND[info.o]=buildinf.h
+ DEPEND[cversion.o]=buildinf.h
+-GENERATE[buildinf.h]=../util/mkbuildinf.pl "$(CC) $(LIB_CFLAGS) $(CPPFLAGS_Q)" "$(PLATFORM)"
++GENERATE[buildinf.h]=../util/mkbuildinf.pl "$(CC)" "$(LIB_CFLAGS) $(CPPFLAGS_Q)" "$(PLATFORM)"
+ 
+ GENERATE[uplink-x86.S]=../ms/uplink-x86.pl
+ GENERATE[uplink-x86_64.s]=../ms/uplink-x86_64.pl
+--- a/util/mkbuildinf.pl
++++ b/util/mkbuildinf.pl
+@@ -8,9 +8,18 @@
+ 
+ use strict;
+ use warnings;
++use File::Basename;
+ 
+ my $platform = pop @ARGV;
+-my $cflags = join(' ', @ARGV);
++my $compiler = shift @ARGV;
++my $flags = join(' ', @ARGV);
++
++# The record names each program of the compiler by its file name and leaves out the flags that only name folders of the build machine, the system root and the maps of paths, so the library names no folder of the machine that built it.
++$compiler = join(' ', map { basename($_) } split(' ', $compiler));
++$flags =~ s/(^|\s)-isysroot\s+\S+//g;
++$flags =~ s/(^|\s)-ffile-prefix-map=\S+//g;
++
++my $cflags = "$compiler $flags";
+ $cflags =~ s(\\)(\\\\)g;
+ $cflags = "compiler: $cflags";
+ 
