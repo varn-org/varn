@@ -11,7 +11,7 @@
  GENERATE[uplink-x86_64.s]=../ms/uplink-x86_64.pl
 --- a/util/mkbuildinf.pl
 +++ b/util/mkbuildinf.pl
-@@ -8,9 +8,18 @@
+@@ -8,9 +8,19 @@
  
  use strict;
  use warnings;
@@ -25,6 +25,7 @@
 +# The record names each program of the compiler by its file name and leaves out the flags that only name folders of the build machine, the system root and the maps of paths, so the library names no folder of the machine that built it.
 +$compiler = join(' ', map { basename($_) } split(' ', $compiler));
 +$flags =~ s/(^|\s)-isysroot\s+\S+//g;
++$flags =~ s/(^|\s)--sysroot=\S+//g;
 +$flags =~ s/(^|\s)-ffile-prefix-map=\S+//g;
 +
 +my $cflags = "$compiler $flags";

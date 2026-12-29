@@ -27,9 +27,9 @@ if(VARN_LOG_DRIVER STREQUAL "DUMMY")
     list(REMOVE_ITEM VARN_TEST_SOURCES "${CMAKE_CURRENT_LIST_DIR}/runtime-warnings-test.cpp")
 endif()
 
-# The test of the build of OpenSSL reads the libraries of OpenSSL, and the folders of this machine that they must not name, from a header that the configure writes: the checkout and the build tree, the source of OpenSSL with the caches of sources and packages, the home folder and the folders of the compiler and of its launcher.
+# The test of the build of OpenSSL reads the libraries of OpenSSL, and the folders of this machine that they must not name, from a header that the configure writes: the checkout and the build tree, the source of OpenSSL with the caches of sources and packages, the home folder, the system root and the folders of the compiler and of its launcher.
 if(TARGET OpenSSL::Crypto)
-    set(_varn_test_folders "${VARN_ROOT}" "${CMAKE_BINARY_DIR}" "${varn_openssl_source_SOURCE_DIR}" "${CPM_SOURCE_CACHE}" "${VARN_PACKAGE_CACHE}" "$ENV{HOME}" "$ENV{USERPROFILE}")
+    set(_varn_test_folders "${VARN_ROOT}" "${CMAKE_BINARY_DIR}" "${varn_openssl_source_SOURCE_DIR}" "${CPM_SOURCE_CACHE}" "${VARN_PACKAGE_CACHE}" "$ENV{HOME}" "$ENV{USERPROFILE}" "${CMAKE_SYSROOT}")
     foreach(_varn_test_program IN ITEMS "${CMAKE_C_COMPILER}" ${CMAKE_C_COMPILER_LAUNCHER})
         find_program(_varn_test_program_path NAMES "${_varn_test_program}" NO_CACHE)
         if(_varn_test_program_path)
