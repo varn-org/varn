@@ -1,0 +1,10 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -10,7 +10,6 @@
+ 
+ include(FetchContent)
+ include(cmake/CheckZLIBConfig.cmake)
+-include(cmake/GetCPM.cmake)
+ include(cmake/UseSanitizer.cmake)
+ 
+ # Custom options
