@@ -32,10 +32,19 @@ struct EventLoop::Poller
         bool servingWriters = false;
     };
 
+    // A socket that waits for its peer to close, and what runs once it closed.
+    struct Lingering
+    {
+        std::chrono::steady_clock::time_point deadline;
+        std::size_t dropped = 0;
+        std::function<void()> ended;
+    };
+
     uv_loop_t loop;
     uv_async_t async;
     uv_timer_t timer;
     std::map<Poco::Net::Socket, SocketState*> entries;
+    std::map<Poco::Net::Socket, Lingering> lingering;
     std::mutex commandMutex;
     std::vector<std::function<void()>> commands;
     std::atomic<bool> closed{false};
@@ -44,6 +53,10 @@ struct EventLoop::Poller
 
     // Bounds the handlers one direction of a socket runs per readiness, so a peer that keeps a socket ready cannot hold the loop.
     static constexpr std::size_t kServeBatch = 256;
+
+    // Bounds what a socket reads and drops, and how long it waits, before it closes under a peer that never closes.
+    static constexpr std::size_t kLingerBytes = 1024 * 1024;
+    static constexpr std::chrono::milliseconds kLingerTime{2000};
 
     Poller()
     {
@@ -305,6 +318,102 @@ struct EventLoop::Poller
         }
     }
 
+    void closeAfterPeer(const Poco::Net::Socket& socket, std::function<void()> ended)
+    {
+        bool waits = false;
+        try
+        {
+            socket.impl()->shutdownSend();
+            waits = !closed && ensure(socket) != nullptr;
+        }
+        catch (...)
+        {
+            // The peer is already gone, so the socket closes at once.
+        }
+
+        if (!waits)
+        {
+            closeNow(socket);
+            ended();
+            return;
+        }
+
+        lingering[socket] = {.deadline = std::chrono::steady_clock::now() + kLingerTime, .ended = std::move(ended)};
+        addReader(socket, [this, socket]() -> bool
+                  { return dropIncoming(socket); });
+    }
+
+    // Answers whether the reader is done, as every handler of a socket does.
+    bool dropIncoming(const Poco::Net::Socket& socket)
+    {
+        const auto found = lingering.find(socket);
+        if (found == lingering.end())
+        {
+            return true;
+        }
+
+        char buffer[64 * 1024];
+        int received = 0;
+        do
+        {
+            try
+            {
+                received = socket.impl()->receiveBytes(buffer, sizeof(buffer), 0);
+            }
+            catch (...)
+            {
+                received = 0;
+            }
+
+            if (received < 0)
+            {
+                return false;
+            }
+
+            found->second.dropped += static_cast<std::size_t>(received);
+        } while (received > 0 && found->second.dropped <= kLingerBytes);
+
+        endLingering(socket);
+        return true;
+    }
+
+    void endLingering(const Poco::Net::Socket& socket)
+    {
+        auto node = lingering.extract(socket);
+        if (node.empty())
+        {
+            return;
+        }
+
+        closeNow(node.key());
+        node.mapped().ended();
+    }
+
+    // The jobs and the timers of a loop that ends run no more, so its sockets that wait for their peers wait here, all at once, for the rest of their time.
+    void waitForPeers()
+    {
+        while (!lingering.empty())
+        {
+            auto next = lingering.begin();
+            for (auto entry = lingering.begin(); entry != lingering.end(); ++entry)
+            {
+                next = entry->second.deadline < next->second.deadline ? entry : next;
+            }
+
+            const auto left = std::chrono::ceil<std::chrono::milliseconds>(next->second.deadline - std::chrono::steady_clock::now());
+            if (left.count() <= 0)
+            {
+                const Poco::Net::Socket late = next->first;
+                endLingering(late);
+                continue;
+            }
+
+            uv_timer_start(&timer, [](uv_timer_t*) {}, static_cast<std::uint64_t>(left.count()), 0);
+            uv_run(&loop, UV_RUN_ONCE);
+            uv_timer_stop(&timer);
+        }
+    }
+
     void wakeAsync()
     {
         // Serialize the wakeup with clear so a cross-thread send never races the handle being closed.
@@ -380,17 +489,18 @@ struct EventLoop::Poller
         all.reserve(entries.size());
         for (auto& entry : entries)
         {
-            all.push_back(entry.second);
+            if (!lingering.contains(entry.first))
+            {
+                all.push_back(entry.second);
+            }
         }
 
-        entries.clear();
         for (auto* state : all)
         {
-            state->retiring = true;
-            uv_poll_stop(&state->handle);
-            ++closing;
-            uv_close(reinterpret_cast<uv_handle_t*>(&state->handle), &Poller::onClosed);
+            retire(state);
         }
+
+        waitForPeers();
 
         uv_close(reinterpret_cast<uv_handle_t*>(&async), nullptr);
         uv_close(reinterpret_cast<uv_handle_t*>(&timer), nullptr);
@@ -623,6 +733,26 @@ void EventLoop::closeSocket(const Poco::Net::Socket& socket)
     Poller* p = poller.get();
     p->submit([p, socket]() mutable
               { p->closeNow(socket); });
+}
+
+void EventLoop::closeAfterPeer(const Poco::Net::Socket& socket)
+{
+    if (!onLoopThread())
+    {
+        Poller* p = poller.get();
+        p->submit([this, socket]()
+                  { closeAfterPeer(socket); });
+        return;
+    }
+
+    // clang-format off
+    const TimerId timer = postDelayed(Poller::kLingerTime.count(), [this, socket]()
+    {
+        poller->endLingering(socket);
+    });
+    // clang-format on
+    poller->closeAfterPeer(socket, [this, timer]()
+                           { cancelTimer(timer); });
 }
 
 bool EventLoop::isRunning() const

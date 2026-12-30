@@ -851,6 +851,112 @@ TEST_F(HttpServerTest, AClientThatNeverClosesLosesItsConnectionAtTheBound)
     EXPECT_LT(length, std::chrono::seconds(5));
 }
 
+// A program that quits ends its loop right after its server, and its clients still hear why.
+TEST_F(HttpServerTest, AClientThatStillSendsHearsTheCloseOfAServerWhoseLoopEnds)
+{
+    auto own = std::make_unique<varn::runtime::Scheduler>();
+    std::shared_ptr<WebSocketConnection> open;
+    // clang-format off
+    auto onRequest = [](HttpRequest, std::shared_ptr<HttpResponse>) {};
+    auto onWebSocket = [&open](const HttpRequest&, std::shared_ptr<WebSocketConnection> connection)
+    {
+        connection->accept({});
+        open = std::move(connection);
+    };
+    auto server = std::make_unique<ReactorHttpServer>(*own, localOptions(), onRequest, onWebSocket);
+    server->start();
+
+    const int port = server->port();
+    std::promise<void> ready;
+    auto opened = ready.get_future();
+    auto heard = std::async(std::launch::async, [port, &ready]
+    {
+        std::string buffer;
+        Poco::Net::StreamSocket socket = openWebSocket(port, buffer);
+        ready.set_value();
+        for (int i = 0; i < 30; ++i)
+        {
+            sendText(socket, "move");
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+
+        return readFrame(socket, buffer);
+    });
+    // clang-format on
+    const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (opened.wait_for(std::chrono::milliseconds(1)) != std::future_status::ready && std::chrono::steady_clock::now() < limit)
+    {
+        own->poll();
+    }
+
+    ASSERT_NE(open, nullptr);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    open->close(1001, "The server closed.");
+    open.reset();
+    server->close(false, 0, [] {});
+    server.reset();
+    own->stop();
+
+    const auto ending = std::chrono::steady_clock::now();
+    own.reset();
+    EXPECT_LT(std::chrono::steady_clock::now() - ending, std::chrono::seconds(4));
+
+    const Frame goodbye = heard.get();
+    ASSERT_EQ(goodbye.opcode, 0x8);
+    EXPECT_EQ(closeCode(goodbye), 1001);
+    EXPECT_EQ(goodbye.payload.substr(2), "The server closed.");
+}
+
+// The clients that never close share one bound, however many they are, and a server without clients ends at once.
+TEST_F(HttpServerTest, ALoopThatEndsWaitsOnceForEveryClientThatNeverCloses)
+{
+    // clang-format off
+    const auto measureEnd = [](std::size_t clients)
+    {
+        auto own = std::make_unique<varn::runtime::Scheduler>();
+        std::vector<std::shared_ptr<WebSocketConnection>> open;
+        auto onRequest = [](HttpRequest, std::shared_ptr<HttpResponse>) {};
+        auto onWebSocket = [&open](const HttpRequest&, std::shared_ptr<WebSocketConnection> connection)
+        {
+            connection->accept({});
+            open.push_back(std::move(connection));
+        };
+        auto server = std::make_unique<ReactorHttpServer>(*own, localOptions(), onRequest, onWebSocket);
+        server->start();
+
+        const int port = server->port();
+        std::vector<Poco::Net::StreamSocket> sockets;
+        for (std::size_t i = 0; i < clients; ++i)
+        {
+            auto opening = std::async(std::launch::async, [port]
+            {
+                std::string buffer;
+                return openWebSocket(port, buffer);
+            });
+            while (opening.wait_for(std::chrono::milliseconds(1)) != std::future_status::ready)
+            {
+                own->poll();
+            }
+
+            sockets.push_back(opening.get());
+        }
+
+        const auto ending = std::chrono::steady_clock::now();
+        open.clear();
+        server->close(false, 0, [] {});
+        server.reset();
+        own->stop();
+        own.reset();
+        return std::chrono::steady_clock::now() - ending;
+    };
+    // clang-format on
+    EXPECT_LT(measureEnd(0), std::chrono::seconds(1));
+
+    const std::chrono::steady_clock::duration held = measureEnd(3);
+    EXPECT_GE(held, std::chrono::milliseconds(1500));
+    EXPECT_LT(held, std::chrono::milliseconds(3500));
+}
+
 TEST_F(HttpServerTest, WebSocketPingsAndHearsThePong)
 {
     auto record = std::make_shared<WsRecord>();

@@ -79,6 +79,9 @@ public:
     // Serves the writes that wait on the socket now, as far as the system takes them, so what a host sent in a frame leaves in it instead of in its next poll.
     void flushWrites(const Poco::Net::Socket& socket);
     void closeSocket(const Poco::Net::Socket& socket);
+    // Closes a socket whose last bytes left once its peer closed. It ends the sending side, so the peer sees the end, and reads and drops what the peer still sends, within a bound of time and bytes, which a loop that ends waits for too.
+    // A socket that closes with bytes unread resets the connection, and a peer that has not read the last bytes by then may lose them, which Windows does.
+    void closeAfterPeer(const Poco::Net::Socket& socket);
     bool isRunning() const;
     void shutdownIo();
 #endif
