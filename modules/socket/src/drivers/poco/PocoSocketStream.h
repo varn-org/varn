@@ -3,6 +3,7 @@
 #include "varn/socket/SocketTransport.h"
 
 #include "varn/runtime/EventLoop.h"
+#include "varn/runtime/Scheduler.h"
 
 #include <Poco/Net/ServerSocket.h>
 #include <Poco/Net/Socket.h>
@@ -41,7 +42,7 @@ class PocoStreamConnection : public TcpConnection, public std::enable_shared_fro
     friend class TlsStream;
 
 public:
-    PocoStreamConnection(Poco::Net::StreamSocket socket, varn::runtime::EventLoop& loop, std::size_t maxQueuedBytes);
+    PocoStreamConnection(Poco::Net::StreamSocket socket, varn::runtime::Scheduler& scheduler, std::size_t maxQueuedBytes);
 
     void receiveAsync(int maxBytes, ReceiveCallback callback) override;
     void sendAsync(std::string data, SendCallback callback) override;
@@ -65,6 +66,7 @@ private:
 
     Poco::Net::StreamSocket socket;
     varn::runtime::EventLoop& loop;
+    varn::runtime::TaskPool& workers;
     std::size_t maxQueuedBytes;
     std::size_t queuedBytes = 0;
     std::size_t plainReceives = 0;
@@ -82,7 +84,7 @@ private:
 class PocoStreamListener : public TcpListener, public std::enable_shared_from_this<PocoStreamListener>
 {
 public:
-    PocoStreamListener(Poco::Net::ServerSocket server, varn::runtime::EventLoop& loop, std::size_t maxQueuedBytes);
+    PocoStreamListener(Poco::Net::ServerSocket server, varn::runtime::Scheduler& scheduler, std::size_t maxQueuedBytes);
 
     void acceptAsync(AcceptCallback callback) override;
     const SocketEndpoint& endpoint() const override { return bound; }
@@ -90,6 +92,7 @@ public:
 
 private:
     Poco::Net::ServerSocket server;
+    varn::runtime::Scheduler& scheduler;
     varn::runtime::EventLoop& loop;
     std::size_t maxQueuedBytes;
     SocketEndpoint bound;

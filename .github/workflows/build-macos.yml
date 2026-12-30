@@ -75,6 +75,7 @@ jobs:
         run: |
           ./build/release/bin/varn-scheduler-tests
           ./build/release/bin/varn-tests
+          ./build/release/bin/varn-trust-tests
 
       - name: Architecture
         run: lipo build/release/bin/varn -verify_arch ${{ matrix.arch }}

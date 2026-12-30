@@ -74,6 +74,15 @@ else()
     list(REMOVE_ITEM VARN_TEST_SOURCES "${CMAKE_CURRENT_LIST_DIR}/openssl-build-test.cpp")
 endif()
 
+# A process reads the roots that it trusts once, so their tests run in a program of their own, which Windows with its store of roots does not have.
+list(REMOVE_ITEM VARN_TEST_SOURCES "${CMAKE_CURRENT_LIST_DIR}/system-trust-test.cpp")
+if(VARN_ENABLE_TLS AND VARN_SOCKET_DRIVER STREQUAL "POCO" AND NOT WIN32)
+    add_executable(varn-trust-tests "${CMAKE_CURRENT_LIST_DIR}/system-trust-test.cpp")
+    target_link_libraries(varn-trust-tests PRIVATE varn-core GTest::gtest_main)
+    target_include_directories(varn-trust-tests PRIVATE "${VARN_ROOT}/modules/socket/src")
+    add_test(NAME varn-trust-tests COMMAND varn-trust-tests)
+endif()
+
 add_executable(varn-tests ${VARN_TEST_SOURCES})
 
 # The `varn-core` target publishes its include dirs and defines.

@@ -166,6 +166,30 @@ private:
     static constexpr std::size_t kRawReadBytes = 64 * 1024;
     static constexpr std::size_t kCompactBytes = 64 * 1024;
 
+    // The handshake goes on once a worker found out what the system says about the certificate. No read waits meanwhile, so nothing else drives the handshake, and a connection that closed meanwhile is answered here. The connection owns this stream for good, so holding it keeps both.
+    void waitForTrust()
+    {
+        auto keep = owner.shared_from_this();
+        EventLoop* loop = &owner.loop;
+        // clang-format off
+        owner.workers.post([this, keep = std::move(keep), loop, work = session.takeTrustWork()]() mutable
+        {
+            work();
+            loop->post([this, keep = std::move(keep)]
+            {
+                if (owner.closed)
+                {
+                    failAll(owner.closeError());
+                }
+                else if (failure.empty())
+                {
+                    advanceHandshake();
+                }
+            });
+        });
+        // clang-format on
+    }
+
     void advanceHandshake()
     {
         const TlsSession::Status status = session.handshake();
@@ -175,6 +199,12 @@ private:
         if (status == TlsSession::Status::NeedsInput)
         {
             readRaw();
+            return;
+        }
+
+        if (status == TlsSession::Status::NeedsTrust)
+        {
+            waitForTrust();
             return;
         }
 

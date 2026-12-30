@@ -14,7 +14,7 @@ The runtime that hosts everything else, in two layers. The scheduler, the shared
 | `lua/LuaEngine`, `lua/LuaHelpers` | Set up and drive the Lua state and the C++↔Lua bridge. |
 | `lua/NativeModules` | Installs every native module (`fs`, `crypto`, `http`, `socket`, …) into the Lua state at startup. |
 | `log/Log` | The shared logging sink the `log` module renders through. |
-| `tls/CaBundle`, `tls/SystemTrust` | Load the trust store of the system into the TLS contexts of the network. |
+| `tls/CaBundle`, `tls/SystemTrust` | Check the certificates of servers against what the system trusts, with its roots read and its answers awaited on a worker. |
 
 Backed by Lua 5.5 — built as C++ so a raised Lua error unwinds as an exception instead of a `longjmp` across the embedding frames — and by libuv for the event loop.
 

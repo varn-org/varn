@@ -113,6 +113,10 @@ TlsSession::TlsSession(const std::string& host, bool verify)
     output = produced.release();
     SSL_set_bio(ssl.get(), input, output);
     SSL_set_connect_state(ssl.get());
+    if (verify)
+    {
+        check.attach(ssl.get());
+    }
 
     // An address sends no server name and is checked against the certificate as an address.
     ASN1_OCTET_STRING* address = a2i_IPADDRESS(host.c_str());
@@ -232,6 +236,11 @@ TlsSession::Status TlsSession::fail(int result)
     if (reason == SSL_ERROR_WANT_READ)
     {
         return Status::NeedsInput;
+    }
+
+    if (reason == SSL_ERROR_WANT_RETRY_VERIFY)
+    {
+        return Status::NeedsTrust;
     }
 
     if (reason == SSL_ERROR_ZERO_RETURN)

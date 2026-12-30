@@ -62,9 +62,9 @@ function(varn_apply_runtime_usage target scope)
         target_link_libraries(${target} ${scope} Threads::Threads)
     endif()
 
-    # An Apple app has no trust store on disk, so the CA bundle is looked up in the application bundle through Core Foundation.
+    # The system judges the certificates of a server on Apple platforms, and a bundle that the host ships instead is looked up in the application bundle through Core Foundation.
     if(APPLE)
-        target_link_libraries(${target} ${scope} "-framework CoreFoundation")
+        target_link_libraries(${target} ${scope} "-framework CoreFoundation" "-framework Security")
     endif()
 
     # The Apple HTTP client and the Objective-C class of data views are built on Foundation.

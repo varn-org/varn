@@ -1,6 +1,9 @@
 #pragma once
 
+#include "varn/tls/SystemTrust.h"
+
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -18,6 +21,7 @@ public:
     {
         Ready,
         NeedsInput,
+        NeedsTrust,
         Closed,
         Failed
     };
@@ -36,6 +40,10 @@ public:
     void receiveCipher(const char* data, std::size_t size);
     void receiveEnd();
     Status handshake();
+
+    // The work that a handshake which needs the trust of the system waits for, for a worker. The next `handshake` goes on after it.
+    std::function<void()> takeTrustWork() { return check.takeWork(); }
+
     ReadResult read(char* buffer, std::size_t size);
     bool write(std::string_view plaintext);
     void closeNotify();
@@ -58,6 +66,7 @@ private:
     Status fail(int result);
 
     bool verify;
+    varn::tls::TrustCheck check;
     std::unique_ptr<ssl_st, SslRelease> ssl;
     bio_st* input = nullptr;
     bio_st* output = nullptr;

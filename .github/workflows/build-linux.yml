@@ -72,7 +72,7 @@ jobs:
           fi
 
       - name: Build
-        run: cmake --build build/release --config ${{ env.BUILD_TYPE }} --target varn varn-tests varn-scheduler-tests -j$(nproc)
+        run: cmake --build build/release --config ${{ env.BUILD_TYPE }} --target varn varn-tests varn-trust-tests varn-scheduler-tests -j$(nproc)
 
       - name: Lua tests
         run: python3 varn.py test --build-dir build/release
@@ -81,6 +81,7 @@ jobs:
         run: |
           ./build/release/bin/varn-scheduler-tests
           ./build/release/bin/varn-tests
+          ./build/release/bin/varn-trust-tests
 
       # The mobile apps run these through a harness rather than a shell, so they are checked the same way.
       - name: App samples
@@ -144,6 +145,7 @@ jobs:
         run: |
           ./build/asan/bin/varn-scheduler-tests
           ./build/asan/bin/varn-tests
+          ./build/asan/bin/varn-trust-tests
 
       - uses: ./.github/actions/compiler-cache
         if: always()
@@ -165,7 +167,7 @@ jobs:
         run: cmake -B build/tsan -DCMAKE_BUILD_TYPE=RelWithDebInfo -DVARN_SANITIZE=thread -DVARN_BUILD_TESTS=ON
 
       - name: Build
-        run: cmake --build build/tsan --target varn-tests varn-scheduler-tests -j$(nproc)
+        run: cmake --build build/tsan --target varn-tests varn-trust-tests varn-scheduler-tests -j$(nproc)
 
       # The C++ target carries the multi-threaded runtime and teardown tests, which is where a race lives. The Lua suite is not run here because forking under TSan is pathologically slow.
       - name: C++ tests
@@ -174,6 +176,7 @@ jobs:
         run: |
           ./build/tsan/bin/varn-scheduler-tests
           ./build/tsan/bin/varn-tests
+          ./build/tsan/bin/varn-trust-tests
 
       - uses: ./.github/actions/compiler-cache
         if: always()
@@ -198,7 +201,7 @@ jobs:
         run: cmake -B build/pumped -DCMAKE_BUILD_TYPE=RelWithDebInfo -DVARN_TARGET=port -DVARN_BUILD_TESTS=ON ${{ matrix.threads == 'threaded' && '-DVARN_THREADS=ON -DVARN_SANITIZE=thread' || '-DVARN_THREADS=OFF' }}
 
       - name: Build
-        run: cmake --build build/pumped --target varn-tests varn-scheduler-tests -j$(nproc)
+        run: cmake --build build/pumped --target varn-tests varn-trust-tests varn-scheduler-tests -j$(nproc)
 
       - name: C++ tests
         env:
@@ -206,6 +209,7 @@ jobs:
         run: |
           ./build/pumped/bin/varn-scheduler-tests
           ./build/pumped/bin/varn-tests
+          ./build/pumped/bin/varn-trust-tests
 
       - uses: ./.github/actions/compiler-cache
         if: always()

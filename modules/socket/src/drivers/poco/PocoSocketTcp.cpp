@@ -36,8 +36,9 @@ namespace
 class TcpConnectAttempt : public ConnectAttempt, public std::enable_shared_from_this<TcpConnectAttempt>
 {
 public:
-    TcpConnectAttempt(EventLoop& loop, const std::string& host, int port, std::size_t maxQueuedBytes, ConnectCallback callback)
-        : loop(loop)
+    TcpConnectAttempt(varn::runtime::Scheduler& scheduler, const std::string& host, int port, std::size_t maxQueuedBytes, ConnectCallback callback)
+        : scheduler(scheduler)
+        , loop(scheduler.mainLoop())
         , maxQueuedBytes(maxQueuedBytes)
         , target(PocoSocketText::target(host, port))
         , callback(std::move(callback))
@@ -45,7 +46,7 @@ public:
     }
 
     // The deadline covers the lookup as well as the connect, so a slow resolver cannot hold the connect past it.
-    void start(varn::runtime::Scheduler& scheduler, const std::string& host, int port, int timeoutMs)
+    void start(const std::string& host, int port, int timeoutMs)
     {
         auto self = shared_from_this();
         if (timeoutMs > 0)
@@ -204,7 +205,7 @@ private:
         if (!refused)
         {
             closeAttempts();
-            settle(std::make_shared<PocoStreamConnection>(attempt.socket, loop, maxQueuedBytes), Error{});
+            settle(std::make_shared<PocoStreamConnection>(attempt.socket, scheduler, maxQueuedBytes), Error{});
             return;
         }
 
@@ -266,6 +267,7 @@ private:
         }
     }
 
+    varn::runtime::Scheduler& scheduler;
     EventLoop& loop;
     std::size_t maxQueuedBytes;
     std::string target;
@@ -294,8 +296,8 @@ public:
 
 std::shared_ptr<ConnectAttempt> SocketTransport::connectAsync(varn::runtime::Scheduler& scheduler, const std::string& host, int port, int timeoutMs, std::size_t maxQueuedBytes, ConnectCallback callback)
 {
-    auto attempt = std::make_shared<TcpConnectAttempt>(scheduler.mainLoop(), host, port, maxQueuedBytes, std::move(callback));
-    attempt->start(scheduler, host, port, timeoutMs);
+    auto attempt = std::make_shared<TcpConnectAttempt>(scheduler, host, port, maxQueuedBytes, std::move(callback));
+    attempt->start(host, port, timeoutMs);
     return attempt;
 }
 
@@ -310,9 +312,8 @@ void SocketTransport::listenAsync(varn::runtime::Scheduler& scheduler, const std
     }
 #endif
 
-    EventLoop* loop = &scheduler.mainLoop();
     // clang-format off
-    PocoSocketResolver::resolveAsync(scheduler, host, port, [loop, options, callback = std::move(callback)](std::optional<Poco::Net::SocketAddress> address, const Error& error)
+    PocoSocketResolver::resolveAsync(scheduler, host, port, [&scheduler, options, callback = std::move(callback)](std::optional<Poco::Net::SocketAddress> address, const Error& error)
     {
         if (!address)
         {
@@ -326,7 +327,7 @@ void SocketTransport::listenAsync(varn::runtime::Scheduler& scheduler, const std
             Poco::Net::ServerSocket server;
             server.bind(*address, PocoTcpListen::kReuseAddress, options.reusePort);
             server.listen(options.backlog);
-            listener = std::make_shared<PocoStreamListener>(std::move(server), *loop, options.maxQueuedBytes);
+            listener = std::make_shared<PocoStreamListener>(std::move(server), scheduler, options.maxQueuedBytes);
         }
         catch (const std::exception& ex)
         {

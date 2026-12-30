@@ -37,7 +37,7 @@ void SocketTransport::connectUnixAsync(varn::runtime::Scheduler& scheduler, cons
 
     // The watch runs its handler once, which answers how the connect that the socket started without blocking ended.
     // clang-format off
-    loop.watchWrite(socket, [&loop, socket, path, maxQueuedBytes, callback = std::move(callback)]() -> bool
+    loop.watchWrite(socket, [&scheduler, socket, path, maxQueuedBytes, callback = std::move(callback)]() -> bool
     {
         int error = 0;
         try
@@ -56,7 +56,7 @@ void SocketTransport::connectUnixAsync(varn::runtime::Scheduler& scheduler, cons
             return true;
         }
 
-        callback(std::make_shared<PocoStreamConnection>(socket, loop, maxQueuedBytes), Error{});
+        callback(std::make_shared<PocoStreamConnection>(socket, scheduler, maxQueuedBytes), Error{});
         return true;
     });
     // clang-format on
@@ -69,7 +69,7 @@ void SocketTransport::listenUnixAsync(varn::runtime::Scheduler& scheduler, const
     {
         const Poco::Net::SocketAddress address(Poco::Net::SocketAddress::UNIX_LOCAL, path);
         Poco::Net::ServerSocket server(address, backlog);
-        listener = std::make_shared<PocoStreamListener>(std::move(server), scheduler.mainLoop(), maxQueuedBytes);
+        listener = std::make_shared<PocoStreamListener>(std::move(server), scheduler, maxQueuedBytes);
     }
     catch (const std::exception& ex)
     {

@@ -35,9 +35,10 @@ void ManagedSocket::close(varn::runtime::EventLoop& loop, const Poco::Net::Socke
     }
 }
 
-PocoStreamConnection::PocoStreamConnection(Poco::Net::StreamSocket socket, varn::runtime::EventLoop& loop, std::size_t maxQueuedBytes)
+PocoStreamConnection::PocoStreamConnection(Poco::Net::StreamSocket socket, varn::runtime::Scheduler& scheduler, std::size_t maxQueuedBytes)
     : socket(std::move(socket))
-    , loop(loop)
+    , loop(scheduler.mainLoop())
+    , workers(scheduler.ioPool())
     , maxQueuedBytes(maxQueuedBytes)
 {
     this->socket.setBlocking(false);
@@ -328,9 +329,10 @@ void PocoStreamConnection::watchReadOnce(int maxBytes, ReceiveCallback callback)
     // clang-format on
 }
 
-PocoStreamListener::PocoStreamListener(Poco::Net::ServerSocket server, varn::runtime::EventLoop& loop, std::size_t maxQueuedBytes)
+PocoStreamListener::PocoStreamListener(Poco::Net::ServerSocket server, varn::runtime::Scheduler& scheduler, std::size_t maxQueuedBytes)
     : server(std::move(server))
-    , loop(loop)
+    , scheduler(scheduler)
+    , loop(scheduler.mainLoop())
     , maxQueuedBytes(maxQueuedBytes)
     , bound(PocoSocketText::endpoint(this->server.address()))
 {
@@ -366,7 +368,7 @@ void PocoStreamListener::acceptAsync(AcceptCallback callback)
                 return false;
             }
 
-            connection = std::make_shared<PocoStreamConnection>(self->server.acceptConnection(), self->loop, self->maxQueuedBytes);
+            connection = std::make_shared<PocoStreamConnection>(self->server.acceptConnection(), self->scheduler, self->maxQueuedBytes);
         }
         catch (const std::exception& ex)
         {

@@ -21,21 +21,21 @@ public:
     // An explicit setting always wins, since a host that ships its own roots knows better than any guess.
     static constexpr const char* kOverride = "SSL_CERT_FILE";
 
-    // OpenSSL reads a bundle file or a directory of hashed certificates, so both forms belong here.
+#if !defined(__APPLE__)
+    // Both a bundle file and a folder of certificates belong here.
     static constexpr const char* kCandidates[] = {
         "/etc/ssl/cert.pem",
         "/etc/ssl/certs/ca-certificates.crt",
         "/etc/pki/tls/certs/ca-bundle.crt",
         "/etc/ssl/ca-bundle.pem",
-        "/opt/homebrew/etc/openssl@3/cert.pem",
-        "/usr/local/etc/openssl@3/cert.pem",
-        // Android keeps its roots as a directory rather than one file, and moved them under apex in newer releases.
+        // Android keeps its roots as a folder rather than one file, and moved them under apex in newer releases.
         "/apex/com.android.conscrypt/cacerts",
         "/system/etc/security/cacerts",
     };
+#endif
 
 #if defined(__APPLE__)
-    // An Apple app has no readable trust store on disk, so a bundled `cacert.pem` is the conventional place to put one.
+    // The system judges the certificates of an Apple app, whose host may ship a bundle of its own as the resource `cacert.pem` instead.
     static std::string fromMainBundle()
     {
         CFBundleRef bundle = CFBundleGetMainBundle();
@@ -72,6 +72,7 @@ public:
         }
 #endif
 
+#if !defined(__APPLE__)
         for (const char* candidate : kCandidates)
         {
             std::error_code ec;
@@ -80,6 +81,7 @@ public:
                 return candidate;
             }
         }
+#endif
 
         return std::string();
     }
@@ -97,7 +99,7 @@ std::string CaBundle::describeSearch()
 {
     std::string message = "Set \"";
     message += CaBundleSearch::kOverride;
-    message += "\" to a CA bundle file or a directory of hashed certificates";
+    message += "\" to a CA bundle file or a folder of PEM certificates";
 
 #if defined(__APPLE__)
     message += ", or ship \"cacert.pem\" as a resource of the application bundle";

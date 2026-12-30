@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 from argparse import Namespace
 from pathlib import Path
 
@@ -47,8 +48,10 @@ def run_cpp(args: Namespace) -> None:
         configure.append(f"-D{define}")
     helper.run(configure)
 
-    # The tests of the scheduler link only the runtime without Lua, and the C++ tests link the Lua runtime with every module.
+    # The tests of the scheduler link only the runtime without Lua, the C++ tests link the Lua runtime with every module, and the tests of the trusted roots need a process of their own, which Windows with its store of roots does not have.
     targets = ["varn-scheduler-tests", "varn-tests"]
+    if sys.platform != "win32":
+        targets.append("varn-trust-tests")
     helper.run(["cmake", "--build", build_dir, "--target", *targets, "-j", str(args.jobs)])
 
     # A crash ends a target without a summary of its own, so its exit status is named the way the Lua suite names it.
