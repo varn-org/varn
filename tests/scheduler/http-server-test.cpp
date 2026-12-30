@@ -733,6 +733,124 @@ TEST_F(HttpServerTest, WebSocketClosesWithTheCodeAndReasonTheServerChose)
     EXPECT_EQ(record->closeReason, "done");
 }
 
+// A client that has not heard the close goes on sending, and a server that closed its socket on those bytes would answer them with a reset, which takes the close from a client on Windows.
+TEST_F(HttpServerTest, WebSocketCloseReachesAClientThatStillSends)
+{
+    struct End
+    {
+        Frame goodbye;
+        bool clean = false;
+    };
+
+    auto record = std::make_shared<WsRecord>();
+    auto server = webSocketServer({}, record);
+
+    const int port = server->port();
+    std::promise<void> closes;
+    // clang-format off
+    auto heard = std::async(std::launch::async, [port, told = closes.get_future()]() mutable
+    {
+        std::string buffer;
+        Poco::Net::StreamSocket socket = openWebSocket(port, buffer);
+        told.wait();
+        for (int i = 0; i < 20; ++i)
+        {
+            sendText(socket, "move");
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+
+        End end;
+        end.goodbye = readFrame(socket, buffer);
+        char rest = 0;
+        end.clean = socket.receiveBytes(&rest, 1) == 0;
+        return end;
+    });
+    // clang-format on
+    ASSERT_TRUE(pumpUntil([&record]
+                          { return record->conn != nullptr; }));
+    record->conn->close(4000, "full");
+    ASSERT_TRUE(pumpUntil([&record]
+                          { return record->closed; }));
+    closes.set_value();
+    ASSERT_TRUE(pumpFor(heard));
+
+    const End end = heard.get();
+    ASSERT_EQ(end.goodbye.opcode, 0x8);
+    EXPECT_EQ(closeCode(end.goodbye), 4000);
+    EXPECT_EQ(end.goodbye.payload.substr(2), "full");
+    EXPECT_TRUE(end.clean);
+}
+
+TEST_F(HttpServerTest, AnAnswerThatEndsTheConnectionReachesAClientThatStillSends)
+{
+    // clang-format off
+    ReactorHttpServer server(scheduler, localOptions(), [](HttpRequest, std::shared_ptr<HttpResponse> response)
+    {
+        response->end("whole");
+    });
+    // clang-format on
+    server.start();
+
+    const int port = server.port();
+    // clang-format off
+    auto answer = std::async(std::launch::async, [port]
+    {
+        Poco::Net::StreamSocket socket = connect(port);
+        const std::string request = "GET / HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n";
+        const std::string rest(200 * 1024, 'x');
+        socket.sendBytes(request.data(), static_cast<int>(request.size()));
+        for (int i = 0; i < 4; ++i)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            socket.sendBytes(rest.data(), static_cast<int>(rest.size()));
+        }
+
+        return exchange(socket, "x", true);
+    });
+    // clang-format on
+    ASSERT_TRUE(pumpFor(answer));
+    EXPECT_TRUE(answer.get().ends_with("whole"));
+}
+
+// A client that hears the close and stays, whether it sends or not, holds the socket of the server only for the bound.
+TEST_F(HttpServerTest, AClientThatNeverClosesLosesItsConnectionAtTheBound)
+{
+    auto record = std::make_shared<WsRecord>();
+    auto server = webSocketServer({}, record);
+
+    const int port = server->port();
+    // clang-format off
+    auto held = std::async(std::launch::async, [port]
+    {
+        std::string buffer;
+        Poco::Net::StreamSocket socket = openWebSocket(port, buffer);
+        readFrame(socket, buffer);
+        const auto start = std::chrono::steady_clock::now();
+        try
+        {
+            while (std::chrono::steady_clock::now() - start < std::chrono::seconds(8))
+            {
+                sendText(socket, "still here");
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            }
+        }
+        catch (const Poco::Exception&)
+        {
+        }
+
+        return std::chrono::steady_clock::now() - start;
+    });
+    // clang-format on
+    ASSERT_TRUE(pumpUntil([&record]
+                          { return record->conn != nullptr; }));
+    record->conn->close(4000, "done");
+    ASSERT_TRUE(pumpFor(held));
+
+    const std::chrono::steady_clock::duration length = held.get();
+    EXPECT_GE(length, std::chrono::milliseconds(1500));
+    EXPECT_LT(length, std::chrono::seconds(5));
+}
+
 TEST_F(HttpServerTest, WebSocketPingsAndHearsThePong)
 {
     auto record = std::make_shared<WsRecord>();

@@ -409,6 +409,21 @@ TEST(SocketTls, AnInsecureConnectRoundTripsWithAReceiveAndASendInFlightTogether)
               0);
 }
 
+// The server ends the session and reads off what the client still sends, so the answer arrives whole and the connection ends without a reset.
+TEST(SocketTls, AnAnswerThatEndsTheConnectionReachesAClientThatStillSends)
+{
+    EXPECT_EQ(TlsTestHelpers::run("  local conn = assert(socket.tls.connect('127.0.0.1', port, { insecure = true, timeoutMs = 5000 }):await())\n"
+                                  "  assert(conn:send('GET /hi HTTP/1.1\\r\\nHost: x\\r\\nConnection: close\\r\\n\\r\\n'):await())\n"
+                                  "  for i = 1, 4 do\n"
+                                  "    async.sleep(20):await()\n"
+                                  "    assert(conn:send(string.rep('x', 100 * 1024)):await())\n"
+                                  "  end\n"
+                                  "  local reply = readAll(conn)\n"
+                                  "  assert(reply:sub(-5) == 'hello', reply)\n"
+                                  "  conn:close():await()\n"),
+              0);
+}
+
 TEST(SocketTls, AVerifiedConnectRefusesASelfSignedCertificate)
 {
     EXPECT_EQ(TlsTestHelpers::run("  local conn, err = socket.tls.connect('127.0.0.1', port, { timeoutMs = 5000 }):await()\n"

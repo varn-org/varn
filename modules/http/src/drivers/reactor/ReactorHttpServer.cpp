@@ -119,6 +119,8 @@ constexpr int kWsCloseInvalidData = 1007;
 constexpr int kWsCloseTooLarge = 1009;
 constexpr std::size_t kRejectDrainBytes = 1024 * 1024;
 constexpr long long kRejectDrainMs = 2000;
+constexpr std::size_t kLingerBytes = 1024 * 1024;
+constexpr long long kLingerMs = 2000;
 constexpr std::size_t kStreamMaxOutBytes = 16 * 1024 * 1024;
 constexpr std::size_t kMaxGatherSegments = 64;
 constexpr std::size_t kInlineChunkBytes = 16 * 1024;
@@ -594,6 +596,99 @@ private:
     std::vector<std::pair<std::string, std::string>> extraHeaders;
 };
 
+// Closes a socket whose last bytes already left. It ends the sending side, so the client sees the end, and then reads and drops what the client still sends until the client closes, within a bound of time and bytes.
+// A socket that closes with bytes unread resets the connection, and a client that has not read the last answer by then may lose it, which Windows does.
+class LingeringClose final : public std::enable_shared_from_this<LingeringClose>
+{
+public:
+    LingeringClose(Poco::Net::StreamSocket socket, EventLoop& loop)
+        : socket(std::move(socket))
+        , loop(loop)
+    {
+    }
+
+    void start()
+    {
+        try
+        {
+            socket.shutdownSend();
+        }
+        catch (...)
+        {
+            // The client is already gone, so nothing is left to wait for.
+            end();
+            return;
+        }
+
+        auto self = shared_from_this();
+        // clang-format off
+        timer = loop.postDelayed(kLingerMs, [self]()
+        {
+            self->timer = 0;
+            self->end();
+        });
+        // clang-format on
+        loop.watchRead(socket, [self]() -> bool
+                       { return self->onReadable(); });
+    }
+
+private:
+    // Answers whether the reader is done, as every handler of the loop does.
+    bool onReadable()
+    {
+        char buffer[kReadChunk];
+        while (!ended)
+        {
+            int received;
+            try
+            {
+                received = socket.receiveBytes(buffer, sizeof(buffer));
+            }
+            catch (...)
+            {
+                end();
+                return true;
+            }
+
+            if (received < 0)
+            {
+                return false;
+            }
+
+            dropped += static_cast<std::size_t>(received);
+            if (received == 0 || dropped > kLingerBytes)
+            {
+                end();
+            }
+        }
+
+        return true;
+    }
+
+    void end()
+    {
+        if (ended)
+        {
+            return;
+        }
+
+        ended = true;
+        if (timer != 0)
+        {
+            loop.cancelTimer(timer);
+            timer = 0;
+        }
+
+        loop.closeSocket(socket);
+    }
+
+    Poco::Net::StreamSocket socket;
+    EventLoop& loop;
+    EventLoop::TimerId timer = 0;
+    std::size_t dropped = 0;
+    bool ended = false;
+};
+
 // One connection state machine, multiplexed on the loop thread and kept alive by the handlers and the response that reference it.
 class HttpConnection final : public std::enable_shared_from_this<HttpConnection>, public WebSocketConnection
 {
@@ -1005,7 +1100,19 @@ private:
                         { return self->onWritable(); });
     }
 
+    // Ends a connection that failed, ran out of time or lost its server, whose socket closes at once.
     void closeNow()
+    {
+        end(false);
+    }
+
+    // Ends a connection whose last bytes left, whose socket closes once the client heard them.
+    void closeAfterClient()
+    {
+        end(true);
+    }
+
+    void end(bool lingers)
     {
         if (closed)
         {
@@ -1028,7 +1135,11 @@ private:
             closing(wsCloseCode, wsCloseReason);
         }
 
-        if (loop.isRunning())
+        if (loop.isRunning() && lingers)
+        {
+            std::make_shared<LingeringClose>(socket, loop)->start();
+        }
+        else if (loop.isRunning())
         {
             loop.closeSocket(socket);
         }
@@ -1403,7 +1514,7 @@ private:
                 return Io::Again;
             }
 
-            closeNow();
+            closeAfterClient();
             return Io::Detached;
         }
 
@@ -2187,7 +2298,7 @@ private:
         }
 
         wsWriting = false;
-        closeNow();
+        closeAfterClient();
         return true;
     }
 
